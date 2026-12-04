@@ -49,6 +49,7 @@ export const siteConfig = {
         href: "https://ye-guan-xing.github.io/",
       },
       { label: "地山谦", href: "https://dishanqian-blog.pages.dev/" },
+      { label: "绿豆汤", href: "https://z7khalil.cn/" },
     ],
   },
 
