@@ -8,5 +8,6 @@ export default async function EditPost({params}:{params:Promise<{slug:string}>})
   const {slug}=await params;
   const [post,revisions]=await Promise.all([getAdminPost(slug),listRevisions(slug)]);
   if(!post)notFound();
-  return <PostEditor key={slug} initial={{...post.draft,slug,version:post.version}} published={!!post.published} revisions={revisions.map(r=>({id:r.id,date:r.createdAt.toISOString(),title:r.document.title}))} />;
+  return <PostEditor key={slug} initial={{...post.draft,slug,version:post.version}} published={!!post.published}
+    historyNeedsReview={post.historyNeedsReview} revisions={revisions.map(r=>({id:r.id,date:r.createdAt.toISOString(),title:r.document.title}))} />;
 }

@@ -1,16 +1,20 @@
 import "server-only";
-import { and, desc, eq, sql, isNull, notExists } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, sql } from "drizzle-orm";
 import { getDb } from "../db";
-import { posts, postRevisions, type PostDocument } from "../db/schema";
+import { posts, postRevisions, postHistoryReviews, type PostDocument } from "../db/schema";
 import { postInput } from "../validations/posts";
 import matter from "gray-matter";
-import { publishPostQuery } from "../cms/post-queries";
+import { deleteUnpublishedDraftQuery, publishPostQuery, restoreRevisionQuery, withdrawPostQuery } from "../cms/post-queries";
 
 export async function listAdminPosts() {
   return getDb().select().from(posts).orderBy(desc(posts.updatedAt));
 }
 export async function getAdminPost(slug: string) {
-  const [row] = await getDb().select().from(posts).where(eq(posts.slug, slug)).limit(1);
+  const [row] = await getDb().select({
+    ...getTableColumns(posts),
+    historyNeedsReview: sql<boolean>`${postHistoryReviews.slug} IS NOT NULL`,
+  }).from(posts).leftJoin(postHistoryReviews, eq(postHistoryReviews.slug, posts.slug))
+    .where(eq(posts.slug, slug)).limit(1);
   return row ?? null;
 }
 export async function listRevisions(slug: string) {
@@ -38,16 +42,12 @@ export async function writePost(input: unknown, publish: boolean) {
   return row ? { ok: true as const, version: row.version } : { ok: false as const, message: "文章已在其他设备更新，请刷新后重试。" };
 }
 export async function withdrawPost(slug: string, version: number) {
-  const [row] = await getDb().update(posts).set({ published: null, publishedAt: null, updatedAt: new Date(), version: sql`${posts.version} + 1` })
-    .where(and(eq(posts.slug, slug), eq(posts.version, version))).returning({ version: posts.version });
-  return row?.version ?? null;
+  const result = await getDb().execute(withdrawPostQuery(slug, version));
+  return result.rows.length ? version + 1 : null;
 }
 export async function restoreRevision(slug: string, revisionId: string, version: number) {
-  const [revision] = await getDb().select().from(postRevisions).where(and(eq(postRevisions.slug, slug), eq(postRevisions.id, revisionId))).limit(1);
-  if (!revision) return null;
-  const [row] = await getDb().update(posts).set({ draft: revision.document, version: sql`${posts.version} + 1`, updatedAt: new Date() })
-    .where(and(eq(posts.slug, slug), eq(posts.version, version))).returning({ version: posts.version });
-  return row?.version ?? null;
+  const result = await getDb().execute(restoreRevisionQuery(slug, revisionId, version));
+  return result.rows.length ? version + 1 : null;
 }
 export function documentToMarkdown(document: PostDocument, status: "draft" | "published") {
   const { content, ...meta } = document;
@@ -56,9 +56,6 @@ export function documentToMarkdown(document: PostDocument, status: "draft" | "pu
 
 /** Only a never-published draft without history may be hard deleted. */
 export async function deleteUnpublishedDraft(slug: string, version: number) {
-  const db = getDb();
-  const [row] = await db.delete(posts).where(and(eq(posts.slug, slug), eq(posts.version, version),
-    isNull(posts.published), notExists(db.select({id:postRevisions.id}).from(postRevisions).where(eq(postRevisions.slug, posts.slug)))))
-    .returning({slug:posts.slug});
-  return Boolean(row);
+  const result = await getDb().execute(deleteUnpublishedDraftQuery(slug, version));
+  return result.rows.length > 0;
 }

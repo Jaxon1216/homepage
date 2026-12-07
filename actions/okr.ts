@@ -3,7 +3,7 @@ import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { getAdmin } from "@/lib/auth";
 import * as service from "@/lib/services/okr";
-import { id,cycleInput,objectiveInput,keyResultInput,editKeyResultInput,checkInInput,reviewInput } from "@/lib/validations/okr";
+import { id,cycleInput,editCycleInput,objectiveInput,keyResultInput,editKeyResultInput,checkInInput,reviewInput } from "@/lib/validations/okr";
 import type { AdminResult } from "@/components/admin/ActionForm";
 type Op = "createCycle"|"editCycle"|"cycleStatus"|"objective"|"addKr"|"editKr"|"checkIn"|"review";
 
@@ -15,7 +15,7 @@ export async function mutateOkr(operation:Op,_state:AdminResult,formData:FormDat
     let cycleId:string;
     switch(operation){
       case "createCycle":cycleId=await service.createCycle(admin.id,cycleInput.parse(data));break;
-      case "editCycle":cycleId=id.parse(data.cycleId);await service.editCycle(admin.id,cycleId,cycleInput.parse(data));break;
+      case "editCycle":cycleId=id.parse(data.cycleId);await service.editCycle(admin.id,cycleId,editCycleInput.parse(data));break;
       case "cycleStatus":cycleId=id.parse(data.cycleId);await service.setCycleStatus(admin.id,cycleId,z.enum(["active","closed","archived"]).parse(data.status));break;
       case "objective":cycleId=await service.saveObjective(admin.id,objectiveInput.parse(data),data.objectiveId?id.parse(data.objectiveId):undefined);break;
       case "addKr":cycleId=await service.addKeyResult(admin.id,keyResultInput.parse(data));break;

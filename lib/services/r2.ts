@@ -3,13 +3,8 @@ import { S3Client, PutObjectCommand, HeadObjectCommand } from "@aws-sdk/client-s
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { getDb } from "../db";
 import { assets } from "../db/schema";
+import { allowedImageType, imageTypes, MAX_IMAGE_SIZE, type ImageType } from "../cms/image-types";
 
-const imageTypes = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif" } as const;
-export type ImageType = keyof typeof imageTypes;
-export const MAX_IMAGE_SIZE = 10 * 1024 * 1024;
-export function allowedImageType(value: string): value is ImageType {
-  return Object.prototype.hasOwnProperty.call(imageTypes, value);
-}
 function config() {
   const { R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_PUBLIC_URL } = process.env;
   if (!R2_ACCOUNT_ID || !R2_ACCESS_KEY_ID || !R2_SECRET_ACCESS_KEY || !R2_BUCKET || !R2_PUBLIC_URL) throw new Error("R2 unavailable");
@@ -30,7 +25,8 @@ export async function confirmUpload(ownerId: string, key: string) {
   if (!key.startsWith(`uploads/${ownerId}/`) || !/^uploads\/[\w-]+\/[0-9a-f-]{36}\.(png|jpg|webp|gif|avif)$/.test(key)) throw new Error("Invalid key");
   const { client, bucket, publicUrl } = config();
   const head = await client.send(new HeadObjectCommand({ Bucket: bucket, Key: key }));
-  if (!head.ContentType || !allowedImageType(head.ContentType) || !head.ContentLength || head.ContentLength > MAX_IMAGE_SIZE) throw new Error("Invalid image");
+  if (!head.ContentType || !allowedImageType(head.ContentType) || !key.endsWith("." + imageTypes[head.ContentType])
+    || !head.ContentLength || head.ContentLength < 1 || head.ContentLength > MAX_IMAGE_SIZE) throw new Error("Invalid image");
   await getDb().insert(assets).values({ key, ownerId, contentType: head.ContentType, size: head.ContentLength }).onConflictDoNothing();
   return { publicUrl: `${publicUrl}/${key}` };
 }

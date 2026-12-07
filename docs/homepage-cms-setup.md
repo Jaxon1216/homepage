@@ -30,6 +30,10 @@ CI 工作流在无密钥模式检查代码和公开页面。GitHub 的保护规�
 
 迁移和导入完成后核对文章数量、草稿状态、原有 slug。不要在未迁移/导入的正式部署上设 CMS_ENABLED=true。
 
+首次导入已发布文章时，数据库会同时保存一份公开正文快照。重复导入会跳过同名文章。升级已有数据库时，迁移会给仍在公开且缺少历史的文章补快照，正文取自数据库的公开版本，草稿保持原样。
+
+导入结果的 `historyReviewSlugs` 列出需要人工核对的旧文章，也可以用 `SELECT slug FROM post_history_reviews ORDER BY slug` 单独查询。旧版撤回会清空公开正文，所以一篇经过编辑、没有快照的旧草稿，也可能是已撤回的文章。编辑器会提示核对并保留草稿。对照发布记录或备份确认后，可在同一数据库事务内为有证据的历史版本补存快照并移除对应核对标记。若有证据证明从未发布，可单独移除该标记。证据不足的文章继续保留。升级后新建的普通草稿仍可正常删除。
+
 ## 3. GitHub OAuth
 
 在 GitHub Developer Settings 创建 OAuth App；开发、Preview、正式环境使用隔离凭据和固定回调地址。回调路径为 `/api/auth/callback/github`，例如本地 `http://localhost:3000/api/auth/callback/github`。配置：
@@ -42,11 +46,19 @@ CI 工作流在无密钥模式检查代码和公开页面。GitHub 的保护规�
 
 确认 `/admin/login` 能登录指定账号，其他账号被拒绝。验证登出后的后台页面、文章/OKR 导出、写入和上传接口均无权限。Preview 如需 OAuth 联调，应选择稳定的预览域名并配置对应回调，不能用正式数据库与正式 OAuth 密钥。
 
-## 4. Cloudflare R2（图片上传独立于 OKR）
+## 4. 文章图片上传
 
-创建图片 Bucket，设置对应环境的 R2_ACCOUNT_ID、R2_ACCESS_KEY_ID、R2_SECRET_ACCESS_KEY、R2_BUCKET、R2_PUBLIC_URL。密钥只允许服务端通过签名访问所需 Bucket；公开读取使用 HTTPS 图片域名。浏览器直传需配置允许当前应用准确 Origin 的 CORS（PUT、必要的请求头）；测试真实图片上传、读取、失败反馈、手机粘贴。
+### Vercel Blob（优先）
 
-图片 Bucket 是公开读取资源，不适合私人资料；数据库备份不要存放在公开图片 Bucket。
+在 Vercel 项目的 Storage 中创建独立的开发 Blob store，访问模式选 **Public**。将该 store 的 `BLOB_READ_WRITE_TOKEN` 单独填入 CMS 工作树的 `.env.local`，保留原有数据库和 OAuth 配置，然后重启本地服务。此令牌仅供服务端使用。开发、预览和正式环境分别使用各自的 store 和凭据。[Vercel 公开存储文档](https://vercel.com/docs/vercel-blob/public-storage)
+
+管理员在编辑器选择或粘贴图片后，浏览器取得短时授权并直传。上传结束后，浏览器向本机 CMS 请求确认，服务端向存储核对文件并记录元数据，成功后编辑器才插入图片地址。这个流程可以在本机完成，无需公网回调或隧道。
+
+### Cloudflare R2（备用）
+
+留空 `BLOB_READ_WRITE_TOKEN` 时可使用原有 R2 图床。设置 `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_BUCKET` 和 `R2_PUBLIC_URL`。密钥授予单个开发图片桶的 **Object Read & Write** 权限，公开图片域名使用 HTTPS。桶的 CORS 需允许浏览器实际使用的完整 Origin（例如 `http://127.0.0.1:3174`）、`PUT` 和 `Content-Type`。[R2 跨域配置](https://developers.cloudflare.com/r2/buckets/cors/)
+
+两种图床均支持 PNG、JPEG、WebP、GIF 和 AVIF，每张图片最大 10 MiB。验收时选择或粘贴一张测试图片，保存草稿后在新标签打开图片地址，并检查上传失败后的重试。图片在草稿阶段就能被持有链接的人访问。私人 OKR 和数据库备份应使用私有存储。
 
 ## 5. Preview 与正式验收
 

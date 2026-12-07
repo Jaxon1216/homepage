@@ -15,6 +15,20 @@
       "when": 1796612004339,
       "tag": "0001_sad_bloodstrike",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796632151137,
+      "tag": "0002_post_import_history",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796638687260,
+      "tag": "0003_okr_month_ranges",
+      "breakpoints": true
     }
   ]
 }

@@ -60,7 +60,7 @@ test("apply migrations to real embedded PostgreSQL; publication and check-in are
   assert.equal((await db.execute(publishPostQuery("hello",1,edited,new Date()))).rows.length,1);
   row=(await client.query("SELECT published,version FROM posts WHERE slug='hello'")).rows[0];
   assert.equal(row.version,2);assert.equal(row.published.content,"private draft");
-  assert.equal((await client.query("SELECT * FROM post_revisions")).rows.length,1);
+  assert.deepEqual((await client.query("SELECT document FROM post_revisions ORDER BY document->>'title'")).rows.map(row=>row.document),[original,edited]);
   await client.query('INSERT INTO "user" (id,name,email) VALUES ($1,$2,$3)',["owner","Owner","owner@example.invalid"]);
   const cycle=(await client.query("INSERT INTO okr_cycles (owner_id,title,period_type,start_date,end_date) VALUES ($1,'December','month','2026-12-01','2026-12-31') RETURNING id",["owner"])).rows[0].id;
   const objective=(await client.query("INSERT INTO okr_objectives (cycle_id,title,category) VALUES ($1,'Learn','Study') RETURNING id",[cycle])).rows[0].id;

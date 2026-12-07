@@ -16,6 +16,30 @@ export function publishPostQuery(slug: string, version: number, document: PostDo
     RETURNING slug`;
 }
 
+export function withdrawPostQuery(slug: string, version: number) {
+  return sql`
+    UPDATE posts SET published = NULL, published_at = NULL, updated_at = now(), version = version + 1
+    WHERE slug = ${slug} AND version = ${version}
+    RETURNING version`;
+}
+
+export function restoreRevisionQuery(slug: string, revisionId: string, version: number) {
+  return sql`
+    UPDATE posts AS p SET draft = r.document, updated_at = now(), version = p.version + 1
+    FROM post_revisions AS r
+    WHERE p.slug = ${slug} AND p.version = ${version} AND r.slug = p.slug AND r.id = ${revisionId}::uuid
+    RETURNING p.version`;
+}
+
+export function deleteUnpublishedDraftQuery(slug: string, version: number) {
+  return sql`
+    DELETE FROM posts AS p
+    WHERE p.slug = ${slug} AND p.version = ${version} AND p.published IS NULL
+      AND NOT EXISTS (SELECT 1 FROM post_revisions AS r WHERE r.slug = p.slug)
+      AND NOT EXISTS (SELECT 1 FROM post_history_reviews AS h WHERE h.slug = p.slug)
+    RETURNING p.slug`;
+}
+
 /** Changes current value and creates a history entry together, including ownership/state predicates. */
 export function checkInQuery(ownerId:string, keyResultId:string, value:number, note:string, evidenceUrl:string|null){
   return sql`

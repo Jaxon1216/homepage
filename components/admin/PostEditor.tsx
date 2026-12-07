@@ -4,9 +4,11 @@ import dynamic from "next/dynamic";
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { markdown } from "@codemirror/lang-markdown";
+import type { EditorView } from "@uiw/react-codemirror";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { savePost, unpublishPost, restorePostRevision, deleteDraft } from "@/actions/posts";
+import { uploadEditorImage, type ImageUploadProgress } from "@/lib/cms/editor-image-upload";
 import type { PostDocument } from "@/lib/db/schema";
 import Link from "next/link";
 
@@ -17,15 +19,21 @@ const extensions = [markdown()];
 type EditorData = PostDocument & { slug: string; version: number };
 type Revision = { id: string; date: string; title: string };
 
-export default function PostEditor({ initial, published, revisions }: { initial: EditorData; published: boolean; revisions: Revision[] }) {
+export default function PostEditor({ initial, published, revisions, historyNeedsReview = false }: {
+  initial: EditorData; published: boolean; revisions: Revision[]; historyNeedsReview?: boolean;
+}) {
   const [form, setForm] = useState(initial);
   const [live, setLive] = useState(published);
   const [busy, setBusy] = useState(false);
-  const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<ImageUploadProgress | null>(null);
+  const [retryUpload, setRetryUpload] = useState<{ file: File; key?: string } | null>(null);
+  const uploadLock = useRef(false);
+  const uploading = uploadProgress !== null;
   const [message, setMessage] = useState("");
   const [error, setError] = useState(false);
   const [showPreview, setShowPreview] = useState(true);
   const fileInput = useRef<HTMLInputElement>(null);
+  const editorView = useRef<EditorView | null>(null);
   const router = useRouter();
   const set = <K extends keyof EditorData>(field: K, value: EditorData[K]) => setForm(old => ({ ...old, [field]: value }));
   const report = (ok: boolean, value: string) => { setError(!ok); setMessage(value); };
@@ -46,26 +54,35 @@ export default function PostEditor({ initial, published, revisions }: { initial:
     finally { setBusy(false); }
   }
 
-  async function upload(file: File) {
-    if (uploading || busy) return;
+  async function upload(file: File, uploadedKey?: string) {
+    if (uploadLock.current || busy) return;
+    setRetryUpload(null);
     if (!["image/png", "image/jpeg", "image/webp", "image/gif", "image/avif"].includes(file.type) || !file.size || file.size > 10 * 1024 * 1024) {
       report(false, "请上传不超过 10 MB 的常见图片格式。"); return;
     }
-    setUploading(true); report(true, "正在上传图片…");
+    uploadLock.current = true;
+    report(true, "");
+    let retryKey = uploadedKey;
     try {
-      const sign = await fetch("/api/admin/assets", { method:"POST", headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({ operation:"sign", contentType:file.type, size:file.size }) });
-      if (!sign.ok) throw new Error("图片服务未配置或授权失败");
-      const { key, uploadUrl } = await sign.json();
-      const put = await fetch(uploadUrl, { method:"PUT", headers:{"Content-Type":file.type}, body:file });
-      if (!put.ok) throw new Error("图床上传失败");
-      const confirmation = await fetch("/api/admin/assets", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({operation:"confirm",key}) });
-      if (!confirmation.ok) throw new Error("图片确认失败");
-      const { publicUrl } = await confirmation.json();
-      setForm(old => ({ ...old, content: old.content + "\n\n![" + file.name.replace(/[\[\]\\\r\n]/g, "") + "](" + publicUrl + ")\n" }));
+      const publicUrl = await uploadEditorImage(file, progress => {
+        if (progress.phase === "confirming") retryKey = progress.key;
+        setUploadProgress(progress);
+      }, uploadedKey);
+      const imageMarkdown = "\n\n![" + file.name.replace(/[\[\]\\\r\n]/g, "") + "](" + publicUrl + ")\n";
+      const view = editorView.current;
+      if (view) {
+        view.dispatch({ changes: { from: view.state.doc.length, insert: imageMarkdown } });
+      } else {
+        setForm(old => ({ ...old, content: old.content + imageMarkdown }));
+      }
       report(true, "图片已上传并插入正文。");
-    } catch { report(false, "上传失败，请检查 R2、CORS 与文件配置后重试。"); }
-    finally { setUploading(false); if (fileInput.current) fileInput.current.value = ""; }
+    } catch (cause) {
+      setRetryUpload({ file, key: retryKey });
+      report(false, cause instanceof Error ? cause.message : "上传失败，请重试。");
+    } finally {
+      uploadLock.current = false;
+      setUploadProgress(null);
+    }
   }
 
   return <div className="space-y-5">
@@ -75,7 +92,7 @@ export default function PostEditor({ initial, published, revisions }: { initial:
         {form.version > 0 && <Link target="_blank" className="admin-secondary" href={"/admin/posts/" + encodeURIComponent(form.slug) + "/preview"}>预览已保存草稿</Link>}
         <button className="admin-secondary" disabled={busy || uploading} onClick={() => submit(false)}>保存草稿</button>
         <button className="admin-primary" disabled={busy || uploading || !form.version} onClick={() => submit(true)}>发布</button>
-        {!live && form.version > 0 && revisions.length === 0 && <button className="admin-danger" disabled={busy || uploading} onClick={async () => {
+        {!historyNeedsReview && !live && form.version > 0 && revisions.length === 0 && <button className="admin-danger" disabled={busy || uploading} onClick={async () => {
           if (!window.confirm("永久删除从未发布且无历史版本的草稿？此操作不可恢复。")) return;
           setBusy(true);
           try { const result = await deleteDraft({slug:form.slug,version:form.version});report(result.ok,result.message);if(result.ok)router.push("/admin/posts");}
@@ -91,6 +108,7 @@ export default function PostEditor({ initial, published, revisions }: { initial:
       </div>
     </div>
     {message && <p role="status" className={error ? "text-red-500" : "admin-muted"}>{message}</p>}
+    {historyNeedsReview && <p className="admin-muted">这篇文章的早期发布历史待核对。你可以继续编辑，核对前会保留草稿。</p>}
     <div className="admin-panel grid sm:grid-cols-2 gap-4">
       <label>标题<input value={form.title} maxLength={200} onChange={e=>set("title",e.target.value)} /></label>
       <label>Slug（首次保存后不可改）<input value={form.slug} readOnly={form.version>0} onChange={e=>set("slug",e.target.value)} /></label>
@@ -104,19 +122,44 @@ export default function PostEditor({ initial, published, revisions }: { initial:
     </div>
     <div className="admin-panel space-y-3">
       <div className="flex flex-wrap justify-between gap-2">
-        <div className="flex flex-wrap gap-2"><button className="admin-secondary" onClick={()=>fileInput.current?.click()} disabled={uploading||busy}>{uploading?"上传中…":"上传图片"}</button><input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden onChange={e=>{const f=e.target.files?.[0];if(f)void upload(f);}} /><button className="admin-secondary" onClick={()=>setShowPreview(v=>!v)}>{showPreview?"隐藏实时预览":"显示实时预览"}</button></div>
+        <div className="flex flex-wrap gap-2">
+          <button className="admin-secondary" onClick={() => fileInput.current?.click()} disabled={uploading || busy}>上传图片</button>
+          <input ref={fileInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/avif" hidden onChange={event => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void upload(file);
+          }} />
+          {retryUpload && <button className="admin-secondary" disabled={busy} onClick={() => void upload(retryUpload.file, retryUpload.key)}>
+            {retryUpload.key ? "重试确认" : "重试上传"}
+            <span className="max-w-40 truncate">{retryUpload.file.name}</span>
+          </button>}
+          <button className="admin-secondary" onClick={() => setShowPreview(v => !v)}>{showPreview ? "隐藏实时预览" : "显示实时预览"}</button>
+        </div>
         <span className="admin-muted">Markdown · {form.content.length} 字符</span>
       </div>
+      {uploadProgress && <div className="admin-muted">
+        <span role="status">{uploadProgress.phase === "signing" ? "正在获取上传授权…" : uploadProgress.phase === "confirming" ? "正在确认图片…" : "正在传输图片…"}</span>
+        {uploadProgress.phase === "transferring" && uploadProgress.percent !== null && <span> {uploadProgress.percent}%</span>}
+        <progress aria-label="图片上传进度" max={100} value={uploadProgress.phase === "transferring" ? uploadProgress.percent ?? undefined : undefined} />
+      </div>}
       <p className="admin-muted">粘贴图片或上传图片会插入正文末尾；对象地址可公开访问，不要上传私人材料。</p>
       <div className={showPreview?"grid lg:grid-cols-2 gap-4":"grid gap-4"}>
-        <div className="min-w-0 border rounded-lg overflow-hidden" onPaste={e=>{const f=Array.from(e.clipboardData.files).find(f=>f.type.startsWith("image/"));if(f){e.preventDefault();void upload(f);}}}>
-          <CodeMirror aria-label="Markdown 正文" value={form.content} minHeight="420px" extensions={extensions} onChange={v=>set("content",v)} />
+        <div className="min-w-0 border rounded-lg overflow-hidden" onPasteCapture={event => {
+          const image = Array.from(event.clipboardData.files).find(file => file.type.startsWith("image/"));
+          if (image) {
+            event.preventDefault();
+            event.stopPropagation();
+            void upload(image);
+          }
+        }}>
+          <CodeMirror aria-label="Markdown 正文" value={form.content} minHeight="420px" extensions={extensions}
+            onCreateEditor={view => { editorView.current = view; }} onChange={v => set("content", v)} />
         </div>
         {showPreview&&<div className="min-w-0 border rounded-lg p-4 max-h-[650px] overflow-auto"><p className="admin-muted mb-3">轻量实时预览 · 完整排版请保存后打开预览</p><article className="prose blog-reading-prose max-w-none"><ReactMarkdown remarkPlugins={[remarkGfm]} skipHtml>{form.content}</ReactMarkdown></article></div>}
       </div>
     </div>
     {revisions.length>0&&<section className="admin-panel space-y-3"><h2 className="font-semibold">发布历史</h2>
-      {revisions.map(r=><div className="flex flex-wrap gap-2 items-center justify-between border-b pb-2" key={r.id}><span className="text-sm">{r.title} · {new Date(r.date).toLocaleString("zh-CN")}</span><button className="admin-secondary" disabled={busy} onClick={async()=>{
+      {revisions.map(r=><div className="flex flex-wrap gap-2 items-center justify-between border-b pb-2" key={r.id}><span className="text-sm">{r.title} · {new Date(r.date).toLocaleString("zh-CN")}</span><button className="admin-secondary" disabled={busy || uploading} onClick={async()=>{
         if(!window.confirm("将该版本恢复为草稿？当前未保存内容会丢失，公开版本不变。"))return;
         setBusy(true);
         try { const result=await restorePostRevision({slug:form.slug,version:form.version,revisionId:r.id});report(result.ok,result.message);if(result.ok)window.location.reload(); }

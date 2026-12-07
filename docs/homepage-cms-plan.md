@@ -30,7 +30,7 @@
 | 身份认证 | Better Auth + GitHub OAuth | 仅允许指定 GitHub 账号，禁止公开注册 |
 | 管理后台 | `/admin` | 复用现有组件和样式，移动端可用 |
 | 编辑器 | CodeMirror（初始选择） | Markdown 源文与预览，按需加载 |
-| 文件存储 | Cloudflare R2 | 新图片存对象存储；既有静态图片先保留 |
+| 文件存储 | Vercel Blob（优先）或 Cloudflare R2（备用） | 新图片存公开对象存储，既有静态图片保留 |
 | 缓存 | Next.js 缓存 / ISR | 公开内容缓存、发布按需失效 |
 | CI / CD | GitHub Actions + Vercel Git 集成 | PR 验收后合并发布 |
 | 暂缓 | VPS、Docker、Redis、pgvector、Worker、微服务 | 实际需求出现再评估 |
@@ -45,7 +45,7 @@
 - [ ] 建立文章数据模型，迁移现有 Markdown（含草稿和元数据）。
 - [ ] 在线新建、编辑、预览、保存草稿、发布、撤回文章。
 - [ ] 支持 Markdown 现有能力，包括 GFM、代码高亮、目录、Mermaid、图片和折叠内容。
-- [ ] 支持选择文件、粘贴图片及上传进度、失败反馈；新图片保存到 R2。
+- [ ] 支持选择文件、粘贴图片及上传进度、失败反馈。新图片优先保存到当前环境的公开 Blob store，未配置 Blob 时可使用 R2。
 - [ ] 支持手机、iPad、桌面编辑；避免编辑器在公开页面增加 JS 体积。
 - [ ] 保证新文章上线后无需重新部署，原文章 URL、SEO 和评论关联保持不变。
 - [ ] 接入开发、预览、生产的数据隔离、CI 和安全迁移流程。
@@ -243,8 +243,8 @@ P0 以 4–7 个专注开发日作为 AI 辅助下的初始目标，不作为固
 
 适用方向：后端学习、作品集、英语、健康、阅历等；分类可自定义，不将个人目标内容写死在代码中。示例：O「提升 Go 后端实战能力」，KR「独立完成并验证 1 个 REST API 项目」。实际目标及目标值由管理员自行填写。
 
-- [ ] 创建、编辑、关闭和归档月度/季度周期；支持查看历史周期。
-- [ ] 创建 Objective，设置分类、描述、关联周期和手动状态（进行中、需关注、已完成等）。
+- [ ] 按一个或多个连续自然月创建周期，支持编辑、关闭、归档和查看历史。
+- [ ] 创建 Objective，设置分类、描述、所属周期和状态。目标默认沿用周期，也可在周期内单独选择连续月份。
 - [ ] 为 Objective 添加多个 KR，支持数值型、完成型，定义衡量口径、单位、起始值、目标值和截止日。
 - [ ] 通过 check-in 更新 KR 当前值，记录时间与成果证据、阻塞或下一步；保留历史，不覆盖旧记录。
 - [ ] 展示当前周期总览、每个 O 和 KR 的进度、最近更新、截止日期与逾期提示。
@@ -278,13 +278,13 @@ P0 以 4–7 个专注开发日作为 AI 辅助下的初始目标，不作为固
 
 | 表名 | 核心字段与含义 |
 | --- | --- |
-| okr_cycles | id、owner_id、title、period_type（month/quarter）、start_date、end_date、status、created_at |
-| okr_objectives | id、cycle_id、title、category、description、status、sort_order |
+| okr_cycles | id、owner_id、title、period_type（month/quarter/multi_month）、start_date、end_date、status、created_at |
+| okr_objectives | id、cycle_id、title、category、description、status、start_date、end_date、created_at |
 | okr_key_results | id、objective_id、title、metric_type（number/boolean）、direction（increase/decrease，数值型）、unit、baseline_value、target_value、current_value / completed、due_date、sort_order |
 | okr_check_ins | id、key_result_id、recorded_at、value / completed、note、evidence_url（可选） |
 | okr_reviews | id、cycle_id、period_start、period_end、summary、blockers、next_actions、created_at、updated_at |
 
-- 采用外键和必要索引（周期、O、KR、更新时间），验证关联实体属于当前管理员；周期起止日期合法，KR 截止日期默认位于周期范围内。
+- 通过外键关联周期、O 和 KR，写入时验证管理员归属。目标的起止日期都为空时沿用所属周期。自选月份时取月初到月末，KR 截止日必须落在目标的有效范围内。
 - 进度记录与当前值应保持一致；在同一原子写入中添加 check-in 并更新状态，失败不得只写入一半。
 - 保留历史 check-in 的实际值与时间，后续修改指标定义不得静默篡改旧进度。变更核心衡量口径时记录变更原因，必要时新建 KR。
 - 归档优先于删除。删除有下属记录的周期或 O 时明确影响范围并确认；默认不自动硬删除历史。
@@ -351,7 +351,7 @@ OKR 是本人私人数据：所有读取、写入、导出均在服务端鉴权�
 - 文章后台：草稿与公开版本隔离，新建、编辑、发布、撤回、仅从未发布且无历史的草稿可确认删除；在线 Markdown 轻量预览和已保存草稿完整预览；发布快照回退、批量 Markdown 导入与 ZIP 导出。
 - R2：授权签名、直接上传、文件确认与元数据；真实上传、CORS、移动端粘贴体验尚待联调。
 - 鉴权：Better Auth GitHub OAuth，单管理员 provider account ID 白名单，所有后台读写及导出服务端校验。真实 OAuth 登录尚未验证。
-- OKR：同仓独立模块，月度/季度周期、O、数值及完成型 KR、Check-in、进度计算、历史、复盘、归档、JSON 导出。
+- OKR：同仓独立模块，支持自选连续月份的周期和目标、数值及完成型 KR、Check-in、进度计算、历史、复盘、归档、JSON 导出。
 - 项目、友链和书架：在线表单与公开数据源；简历管理按原计划暂缓，自动保存及其他体验增强以实际使用反馈决定。
 - 工程：两份版本化 SQL migration、显式目标的事务化迁移脚本、数据库备份脚本、GitHub Actions CI、生产 HTTP smoke 测试。
 - 37 项测试通过；包含嵌入式 PostgreSQL（PGlite）迁移和原子发布/Check-in 权限条件验证、输入校验和 Markdown 清理测试。TypeScript 通过，ESLint 无错误（既有警告 1 项）。

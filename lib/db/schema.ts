@@ -1,4 +1,5 @@
-import { pgTable, text, jsonb, timestamp, boolean, uuid, integer, date, doublePrecision, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
+import { pgTable, text, jsonb, timestamp, boolean, uuid, integer, date, doublePrecision, index, uniqueIndex, check } from "drizzle-orm/pg-core";
 import type { RepositoryPost } from "../posts";
 
 export type PostDocument = Omit<RepositoryPost, "slug" | "status">;
@@ -65,6 +66,11 @@ export const postRevisions = pgTable("post_revisions", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [index("revisions_slug_idx").on(t.slug, t.createdAt)]);
 
+// Pre-upgrade drafts whose original publication status cannot be reconstructed.
+export const postHistoryReviews = pgTable("post_history_reviews", {
+  slug: text("slug").primaryKey().references(() => posts.slug),
+});
+
 export const assets = pgTable("assets", {
   key: text("key").primaryKey(),
   contentType: text("content_type").notNull(),
@@ -77,21 +83,32 @@ export const okrCycles = pgTable("okr_cycles", {
   id: uuid("id").defaultRandom().primaryKey(),
   ownerId: text("owner_id").notNull().references(() => user.id),
   title: text("title").notNull(),
-  periodType: text("period_type", { enum: ["month", "quarter"] }).notNull(),
+  periodType: text("period_type", { enum: ["month", "quarter", "multi_month"] }).notNull(),
   startDate: date("start_date").notNull(),
   endDate: date("end_date").notNull(),
   status: text("status", { enum: ["active", "closed", "archived"] }).default("active").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-}, (t) => [index("okr_cycles_owner_idx").on(t.ownerId)]);
+}, (t) => [
+  index("okr_cycles_owner_idx").on(t.ownerId),
+  check("okr_cycle_dates", sql`${t.startDate} <= ${t.endDate} AND
+    (${t.periodType} <> 'multi_month' OR (EXTRACT(DAY FROM ${t.startDate}) = 1 AND EXTRACT(DAY FROM (${t.endDate} + 1)) = 1))`),
+]);
 export const okrObjectives = pgTable("okr_objectives", {
   id: uuid("id").defaultRandom().primaryKey(),
   cycleId: uuid("cycle_id").notNull().references(() => okrCycles.id),
+  startDate: date("start_date"),
+  endDate: date("end_date"),
   title: text("title").notNull(),
   category: text("category").notNull(),
   description: text("description").default("").notNull(),
   status: text("status", { enum: ["normal", "attention", "blocked", "closed", "archived"] }).default("normal").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-}, (t) => [index("okr_objectives_cycle_idx").on(t.cycleId)]);
+}, (t) => [
+  index("okr_objectives_cycle_idx").on(t.cycleId),
+  check("okr_objective_months", sql`(${t.startDate} IS NULL AND ${t.endDate} IS NULL) OR
+    (${t.startDate} IS NOT NULL AND ${t.endDate} IS NOT NULL AND ${t.startDate} <= ${t.endDate}
+     AND EXTRACT(DAY FROM ${t.startDate}) = 1 AND EXTRACT(DAY FROM (${t.endDate} + 1)) = 1)`),
+]);
 export const okrKeyResults = pgTable("okr_key_results", {
   id: uuid("id").defaultRandom().primaryKey(),
   objectiveId: uuid("objective_id").notNull().references(() => okrObjectives.id),

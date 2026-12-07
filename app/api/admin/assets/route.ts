@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { getAdmin } from "@/lib/auth";
-import { allowedImageType, confirmUpload, createUpload, MAX_IMAGE_SIZE } from "@/lib/services/r2";
+import { allowedImageType, MAX_IMAGE_SIZE } from "@/lib/cms/image-types";
+import { confirmUpload, createUpload, ImageStorageUnavailable, InvalidImageRequest } from "@/lib/services/assets";
 export const dynamic = "force-dynamic";
 const requestSchema = z.discriminatedUnion("operation", [
   z.object({ operation: z.literal("sign"), contentType: z.string(), size: z.number().int().positive().max(MAX_IMAGE_SIZE) }),
@@ -17,5 +18,9 @@ export async function POST(request: Request) {
     if (parsed.data.operation === "confirm") return Response.json(await confirmUpload(admin.id, parsed.data.key));
     if (!allowedImageType(parsed.data.contentType)) return Response.json({ error: "仅支持 PNG、JPEG、WEBP、GIF、AVIF。" }, { status: 400 });
     return Response.json(await createUpload(admin.id, parsed.data.contentType, parsed.data.size));
-  } catch { return Response.json({ error: "图片服务尚未配置或上传失败。" }, { status: 503 }); }
+  } catch (error) {
+    if (error instanceof InvalidImageRequest) return Response.json({ error: error.message }, { status: 400 });
+    if (error instanceof ImageStorageUnavailable) return Response.json({ error: error.message }, { status: 503 });
+    return Response.json({ error: "图片存储暂不可用，请重试。" }, { status: 503 });
+  }
 }

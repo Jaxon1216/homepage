@@ -58,7 +58,7 @@ export async function deleteDraft(input: unknown) {
   const parsed = versionedSlug.safeParse(input);
   if (!parsed.success) return { ok: false as const, message: "无效参数。" };
   try {
-    if (!(await deleteUnpublishedDraft(parsed.data.slug, parsed.data.version))) return { ok:false as const, message:"草稿已变化或存在发布历史，不允许直接删除。" };
+    if (!(await deleteUnpublishedDraft(parsed.data.slug, parsed.data.version))) return { ok:false as const, message:"无法删除。请刷新并确认草稿版本及发布历史。" };
     refreshAdmin(parsed.data.slug);
     return { ok:true as const, message:"已删除未发布草稿。" };
   } catch { return { ok:false as const, message:"删除失败。" }; }
