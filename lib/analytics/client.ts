@@ -28,6 +28,7 @@ const isCritical = (name?: EventName) => !name || /click$/.test(name) || interac
 export function canTrack() {
   if (!configured || typeof window === 'undefined' || scriptFailed) return false;
   if (!umamiConfig.domains.includes(location.hostname)) return false;
+  if (location.pathname === "/admin" || location.pathname.startsWith("/admin/")) return false;
   const dnt = navigator.doNotTrack || (window as unknown as { doNotTrack?: string | number }).doNotTrack || (navigator as Navigator & { msDoNotTrack?: string }).msDoNotTrack;
   if (dnt === 1 || dnt === '1' || dnt === 'yes') return false;
   try { if (localStorage.getItem('umami.disabled')) return false; } catch { /* storage may be unavailable */ }

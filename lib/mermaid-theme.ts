@@ -12,6 +12,7 @@ export function academicMermaidConfig(dark: boolean): MermaidConfig {
 
   return {
     startOnLoad: false,
+    securityLevel: "strict",
     theme: "base",
     htmlLabels: true,
     fontFamily: font,

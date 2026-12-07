@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
-import { AnalyticsProvider } from "@/components/analytics/AnalyticsProvider";
-import { Analytics } from "@vercel/analytics/next";
+import { PublicAnalytics } from "@/components/analytics/PublicAnalytics";
 import { ThemeProvider } from "@/components/common/ThemeProvider";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { getAllPosts } from "@/lib/posts";
+import { listPublicPosts } from "@/lib/services/posts";
 import { siteConfig } from "@/lib/site-config";
 import "./globals.css";
 
@@ -36,7 +35,7 @@ export const metadata: Metadata = {
   },
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
@@ -51,9 +50,8 @@ export default function RootLayout({
           <main className="flex-1 pt-16">{children}</main>
           <Footer />
         </ThemeProvider>
-        <Analytics />
-        <AnalyticsProvider
-          articlePaths={getAllPosts().map((post) => `/blog/${post.slug}`)}
+        <PublicAnalytics
+          articlePaths={(await listPublicPosts()).map((post) => `/blog/${post.slug}`)}
           release={(process.env.VERCEL_GIT_COMMIT_SHA ?? "local").slice(0, 12)}
           enabled={
             process.env.NODE_ENV === "production" &&

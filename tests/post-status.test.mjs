@@ -55,3 +55,19 @@ test('拼写错误的状态在列表与详情读取时均报错', (t) => {
   assert.throws(() => getAllPosts(), /publised/);
   assert.throws(() => getPostBySlug('example'), /publised/);
 });
+
+test('迁移读取保留草稿，公共读取仍隐藏草稿', (t) => {
+  const { writePost, readRepositoryPosts, getPostBySlug } = setupPosts(t);
+  writePost('draft');
+  const [record] = readRepositoryPosts();
+  assert.equal(record.slug, 'example');
+  assert.equal(record.status, 'draft');
+  assert.equal(record.content.trim(), 'Example body');
+  assert.equal(getPostBySlug('example'), null);
+});
+
+test('文章读取拒绝路径分隔符', (t) => {
+  const { readRepositoryPost } = setupPosts(t);
+  assert.equal(readRepositoryPost('../example'), null);
+  assert.equal(readRepositoryPost('a/b'), null);
+});

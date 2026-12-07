@@ -1,24 +1,28 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
+import PostLoading from "./PostLoading";
+import { cmsEnabled } from "@/lib/db";
 import { notFound } from "next/navigation";
 import { Markdown } from "@/components/markdown/Markdown";
-import { getAllPosts, getPostBySlug } from "@/lib/posts";
+import { listPublicPosts, readPublicPost } from "@/lib/services/posts";
 import { PostContent } from "./PostContent";
 
 interface Props {
   params: Promise<{ slug: string }>;
 }
 
-export const dynamicParams = false;
+// New slugs can be rendered after publishing; verify missing slugs before streaming.
+export const dynamicParams = true;
 
 export async function generateStaticParams() {
-  const posts = getAllPosts();
+  const posts = await listPublicPosts();
   return posts.map((post) => ({ slug: post.slug }));
 }
 
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { slug } = await params;
-  const post = getPostBySlug(slug);
-  if (!post) return { title: "Not Found" };
+  const post = await readPublicPost(slug);
+  if (!post) return { title: "Not Found", robots: { index: false, follow: false } };
 
   return {
     title: post.meta.title,
@@ -28,12 +32,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
 export default async function BlogPostPage({ params }: Props) {
   const { slug } = await params;
-  const post = getPostBySlug(slug);
+  const post = await readPublicPost(slug);
   if (!post) notFound();
 
   return (
-    <PostContent meta={post.meta}>
-      <Markdown source={post.content} />
-    </PostContent>
+    <Suspense fallback={<PostLoading />}>
+      <PostContent meta={post.meta}>
+        <Markdown source={post.content} safe={cmsEnabled()} />
+      </PostContent>
+    </Suspense>
   );
 }

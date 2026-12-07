@@ -71,7 +71,7 @@ export function BlogList({ posts, tags }: BlogListProps) {
           {filtered.length === 0 ? (
             <p className="text-center text-[var(--muted)] py-12">
               {posts.length === 0
-                ? "No posts yet. Add an .md file under content/posts/."
+                ? "No posts yet."
                 : "No posts under this tag."}
             </p>
           ) : (
@@ -123,6 +123,7 @@ export function BlogList({ posts, tags }: BlogListProps) {
                     >
                       <Image
                         src={post.cover}
+                      unoptimized={/^https?:/.test(post.cover)}
                         alt={post.title}
                         fill
                         className="object-cover transition-transform duration-300 group-hover:scale-[1.03]"

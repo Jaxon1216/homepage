@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { Noto_Serif_SC } from "next/font/google";
 import { DocumentLang } from "@/components/common/DocumentLang";
 import { InnerWorldContent } from "@/components/inner-world/InnerWorldContent";
-import { readingStages } from "@/lib/reading";
+import { getReading } from "@/lib/services/site-content";
 
 const serif = Noto_Serif_SC({
   weight: ["400", "700"],
@@ -21,7 +21,8 @@ export const metadata: Metadata = {
   },
 };
 
-export default function InnerWorldPage() {
+export default async function InnerWorldPage() {
+  const readingStages = await getReading();
   return (
     <div className={`${serif.variable} inner-world`}>
       <DocumentLang lang="zh-CN" />

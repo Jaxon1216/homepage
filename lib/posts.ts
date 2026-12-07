@@ -16,7 +16,7 @@ export type PostTag = (typeof POST_TAG_ALLOWLIST)[number];
 
 const POST_TAG_SET = new Set<string>(POST_TAG_ALLOWLIST);
 
-type PostStatus = "draft" | "published";
+export type PostStatus = "draft" | "published";
 
 function parsePostStatus(slug: string, status: unknown = "draft"): PostStatus {
   if (status === "draft" || status === "published") return status;
@@ -69,31 +69,64 @@ export function getAllPosts(): PostMeta[] {
   );
 }
 
-export function getPostBySlug(slug: string) {
+export interface RepositoryPost {
+  slug: string;
+  status: PostStatus;
+  title: string;
+  date: string;
+  description: string;
+  tags: string[];
+  cover?: string | false;
+  content: string;
+}
+
+export function readRepositoryPost(slug: string): RepositoryPost | null {
+  if (!slug || slug === "." || slug === ".." || /[\\/]/.test(slug)) return null;
   const filePath = path.join(postsDirectory, `${slug}.md`);
   if (!fs.existsSync(filePath)) return null;
-
-  const fileContent = fs.readFileSync(filePath, "utf-8");
-  const { data, content } = matter(fileContent);
+  const { data, content } = matter(fs.readFileSync(filePath, "utf-8"));
   const status = parsePostStatus(slug, data.status);
   const tags = assertAllowedTags(slug, data.tags || []);
-  if (status === "draft") return null;
-
-  const stats = readingTime(content);
+  const cover = data.cover === false || data.cover === "" ? false
+    : typeof data.cover === "string" && data.cover.trim() ? data.cover : undefined;
 
   return {
+    slug, status, content, tags, cover,
+    title: data.title || slug,
+    date: data.date instanceof Date ? data.date.toISOString().slice(0, 10) : String(data.date || ""),
+    description: data.description || "",
+  };
+}
+
+/** Includes unpublished posts for the one-time CMS migration; never expose publicly. */
+export function readRepositoryPosts(): RepositoryPost[] {
+  if (!fs.existsSync(postsDirectory)) return [];
+  return fs.readdirSync(postsDirectory)
+    .filter((filename) => filename.endsWith(".md"))
+    .map((filename) => readRepositoryPost(path.basename(filename, ".md")))
+    .filter((post): post is RepositoryPost => post !== null);
+}
+
+export function toPublicPost(post: Omit<RepositoryPost, "status">) {
+  const stats = readingTime(post.content);
+  return {
     meta: {
-      slug,
-      title: data.title || slug,
-      date: data.date || "",
-      description: data.description || "",
-      tags,
-      cover: resolveCover(data, content),
+      slug: post.slug,
+      title: post.title,
+      date: post.date,
+      description: post.description,
+      tags: post.tags,
+      cover: resolveCover({ cover: post.cover }, post.content),
       readingTime: stats.text,
       readingSeconds: stats.time / 1000,
     },
-    content,
+    content: post.content,
   };
+}
+
+export function getPostBySlug(slug: string) {
+  const post = readRepositoryPost(slug);
+  return post?.status === "published" ? toPublicPost(post) : null;
 }
 
 export function getAllTags(): string[] {

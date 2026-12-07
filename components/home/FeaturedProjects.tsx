@@ -9,7 +9,7 @@ import { siteConfig, type Project } from "@/lib/site-config";
 const focusStyles =
   "focus-visible:rounded-sm focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--accent)]";
 
-export function FeaturedProjects() {
+export function FeaturedProjects({ projects }: { projects: Project[] }) {
   const shouldReduceMotion = useReducedMotion();
 
   return (
@@ -52,7 +52,7 @@ export function FeaturedProjects() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {siteConfig.projects.map((project) => (
+        {projects.map((project) => (
           <ProjectCard key={project.id} project={project} />
         ))}
       </div>
@@ -89,6 +89,7 @@ function ProjectCard({ project }: { project: Project }) {
       >
         <Image
           src={project.preview}
+          unoptimized={/^https?:/.test(project.preview)}
           alt={project.previewAlt}
           fill
           loading="lazy"
