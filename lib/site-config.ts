@@ -125,6 +125,4 @@ export const siteConfig = {
   ],
 };
 
-export type Project = Omit<(typeof siteConfig)["projects"][number], "category"> & {
-  category: (typeof siteConfig)["projectCategories"][number]["key"];
-};
+export type Project = (typeof siteConfig)["projects"][number];

@@ -4,7 +4,6 @@ import { FiGithub, FiMail, FiExternalLink } from "react-icons/fi";
 import { BiLogoTiktok } from "react-icons/bi";
 import { SiX } from "react-icons/si";
 import { siteConfig } from "@/lib/site-config";
-import { getFriendLinks } from "@/lib/services/site-content";
 
 const contactIconMap = {
   github: FiGithub,
@@ -14,8 +13,7 @@ const contactIconMap = {
   external: FiExternalLink,
 } as const;
 
-export async function Footer() {
-  const friendLinks = await getFriendLinks();
+export function Footer() {
   return (
     <footer className="relative z-10 border-t border-[var(--card-border)] bg-[var(--card)]">
       <div className="max-w-5xl mx-auto px-4 py-12">
@@ -49,7 +47,7 @@ export async function Footer() {
           <div>
             <h3 className="font-semibold mb-3">Friends</h3>
             <ul className="space-y-2">
-              {friendLinks.map((link) => (
+              {siteConfig.footer.friendLinks.map((link) => (
                 <li key={link.href}>
                   <a
                     href={link.href}

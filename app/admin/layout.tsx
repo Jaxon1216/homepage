@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import "./admin.css";
 
 export const metadata: Metadata = {
-  title: "Admin",
+  title: "私人 OKR",
   robots: { index: false, follow: false, nocache: true },
 };
 export const dynamic = "force-dynamic";

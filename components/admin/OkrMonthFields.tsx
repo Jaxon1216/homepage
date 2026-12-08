@@ -5,8 +5,9 @@ import { completeMonthsInCycle, formatOkrRange, isWholeMonthRange } from "./okr-
 
 type Range = { startDate: string; endDate: string };
 
-function MonthInputs({ initialStart, initialEnd, min, max }: {
+export function MonthInputs({ initialStart, initialEnd, min, max, onRangeChange }: {
   initialStart: string; initialEnd: string; min?: string; max?: string;
+  onRangeChange?: (start: string, end: string) => void;
 }) {
   const [start, setStart] = useState(initialStart);
   const [end, setEnd] = useState(initialEnd);
@@ -15,10 +16,15 @@ function MonthInputs({ initialStart, initialEnd, min, max }: {
       onChange={event => {
         const next = event.target.value;
         setStart(next);
-        if (next && end < next) setEnd(next);
+        const nextEnd = next && end < next ? next : end;
+        setEnd(nextEnd);
+        onRangeChange?.(next, nextEnd);
       }} /></label>
     <label>结束月份<input type="month" name="endMonth" required min={start || min} max={max} value={end}
-      onChange={event => setEnd(event.target.value)} /></label>
+      onChange={event => {
+        setEnd(event.target.value);
+        onRangeChange?.(start, event.target.value);
+      }} /></label>
   </div>;
 }
 

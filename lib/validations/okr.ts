@@ -32,9 +32,11 @@ export const editCycleInput = z.union([
     .transform(({ title }) => ({ title })),
 ], { error: "请选择完整且有序的起止月份" });
 
+const objectiveStatus = z.enum(["normal", "attention", "blocked", "closed", "archived"]);
+
 export const objectiveInput = z.object({
   cycleId: id, title, category: z.string().trim().min(1).max(80), description: note,
-  status: z.enum(["normal", "attention", "blocked", "closed", "archived"]).default("normal"),
+  status: objectiveStatus.default("normal"),
   startMonth: optionalMonth, endMonth: optionalMonth,
 }).refine((v) => Boolean(v.startMonth) === Boolean(v.endMonth), "请同时选择目标的开始和结束月份")
   .refine((v) => !v.startMonth || !v.endMonth || v.startMonth <= v.endMonth, "结束月份不能早于开始月份")
@@ -42,11 +44,38 @@ export const objectiveInput = z.object({
     ...fields, startDate: startMonth ? startMonth + "-01" : null,
     endDate: endMonth ? monthEndDate(endMonth) : null,
   }));
-export const keyResultInput = z.object({
-  objectiveId: id, title, metricType: z.enum(["number", "boolean"]),
-  unit: z.string().max(32).default(""), baselineValue: z.coerce.number().finite(),
-  targetValue: z.coerce.number().finite(), dueDate: date,
-}).refine((v) => v.metricType === "boolean" || v.baselineValue !== v.targetValue, "数值型起始值与目标值不能相同");
+const keyResultFields = z.object({
+  title, metricType: z.enum(["number", "boolean"]), unit: z.string().max(32).default(""),
+  baselineValue: z.coerce.number().finite(), targetValue: z.coerce.number().finite(), dueDate: date,
+});
+const distinctValues = (v: { metricType: string; baselineValue: number; targetValue: number }) =>
+  v.metricType === "boolean" || v.baselineValue !== v.targetValue;
+const valueError = "数值型起始值与目标值不能相同";
+export const keyResultInput = keyResultFields.extend({ objectiveId: id }).refine(distinctValues, valueError);
+
+const standaloneFields = z.object({
+  title, category: z.string().trim().max(80).default("").transform(value => value || "未分类"),
+  description: note, startMonth: month, endMonth: month,
+});
+const orderedMonths = (v: { startMonth: string; endMonth: string }) => v.startMonth <= v.endMonth;
+function monthDates<T extends { startMonth: string; endMonth: string }>({ startMonth, endMonth, ...fields }: T) {
+  return { ...fields, startDate: startMonth + "-01", endDate: monthEndDate(endMonth) };
+}
+const initialKrInput = keyResultFields.extend({ dueDate: z.union([date, z.literal("")]).default("") })
+  .refine(distinctValues, valueError);
+const initialKrs = z.string().default("[]").transform((value, ctx) => {
+  try { return JSON.parse(value) as unknown; }
+  catch { ctx.addIssue({ code: "custom", message: "关键结果列表格式无效" }); return z.NEVER; }
+}).pipe(z.array(initialKrInput, { error: "关键结果必须是列表" }));
+
+export const createOkrInput = standaloneFields.extend({ keyResults: initialKrs, requestId: z.uuidv4().optional() })
+  .refine(orderedMonths, "结束月份不能早于开始月份").transform(monthDates)
+  .transform(({ keyResults, ...objective }) => ({
+    ...objective, keyResults: keyResults.map(kr => ({ ...kr, dueDate: kr.dueDate || objective.endDate })),
+  })).refine(({ keyResults, startDate, endDate }) => keyResults.every(kr => kr.dueDate >= startDate && kr.dueDate <= endDate),
+    "KR 截止日必须位于目标的时间范围内");
+export const editStandaloneInput = standaloneFields.extend({ status: objectiveStatus })
+  .refine(orderedMonths, "结束月份不能早于开始月份").transform(monthDates);
 export const editKeyResultInput = z.object({ title, unit: z.string().max(32).default(""), dueDate: date });
 export const checkInInput = z.object({
   keyResultId: id, value: z.coerce.number().finite(), note,

@@ -11,7 +11,7 @@ export function SignInButton() {
     <button className="admin-primary" disabled={busy} onClick={async () => {
       setBusy(true); setError("");
       try {
-        const result = await auth.signIn.social({ provider: "github", callbackURL: "/admin", errorCallbackURL: "/admin/login?error=denied" });
+        const result = await auth.signIn.social({ provider: "github", callbackURL: "/admin/okr", errorCallbackURL: "/admin/login?error=denied" });
         if (result.error) { setError("登录未完成，请检查账号和配置。"); setBusy(false); }
       } catch { setError("登录服务暂不可用。"); setBusy(false); }
     }}>{busy ? "正在跳转…" : "使用 GitHub 登录"}</button>

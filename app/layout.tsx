@@ -4,7 +4,7 @@ import { PublicAnalytics } from "@/components/analytics/PublicAnalytics";
 import { ThemeProvider } from "@/components/common/ThemeProvider";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
-import { listPublicPosts } from "@/lib/services/posts";
+import { getAllPosts } from "@/lib/posts";
 import { siteConfig } from "@/lib/site-config";
 import "./globals.css";
 
@@ -35,7 +35,7 @@ export const metadata: Metadata = {
   },
 };
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
@@ -51,7 +51,7 @@ export default async function RootLayout({
           <Footer />
         </ThemeProvider>
         <PublicAnalytics
-          articlePaths={(await listPublicPosts()).map((post) => `/blog/${post.slug}`)}
+          articlePaths={getAllPosts().map((post) => `/blog/${post.slug}`)}
           release={(process.env.VERCEL_GIT_COMMIT_SHA ?? "local").slice(0, 12)}
           enabled={
             process.env.NODE_ENV === "production" &&

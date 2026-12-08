@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { listPublicPosts, listPublicTags } from "@/lib/services/posts";
+import { getAllPosts, getAllTags } from "@/lib/posts";
 import { BlogList } from "./BlogList";
 import { MottoBlock } from "@/components/common/MottoBlock";
 
@@ -8,8 +8,9 @@ export const metadata: Metadata = {
   description: "Technical articles and notes",
 };
 
-export default async function BlogPage() {
-  const [posts, tags] = await Promise.all([listPublicPosts(), listPublicTags()]);
+export default function BlogPage() {
+  const posts = getAllPosts();
+  const tags = getAllTags();
 
   return (
     <div className="max-w-3xl mx-auto px-4 py-16">

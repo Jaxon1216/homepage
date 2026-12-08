@@ -1,15 +1,12 @@
 import { sql } from "drizzle-orm";
-import { pgTable, text, jsonb, timestamp, boolean, uuid, integer, date, doublePrecision, index, uniqueIndex, check } from "drizzle-orm/pg-core";
-import type { RepositoryPost } from "../posts";
+import { pgTable, text, jsonb, timestamp, boolean, uuid, integer, date, doublePrecision, index, uniqueIndex, unique, foreignKey, check } from "drizzle-orm/pg-core";
 
-export type PostDocument = Omit<RepositoryPost, "slug" | "status">;
-
-// A draft is editable independently of the currently published snapshot.
+// Retain the retired CMS tables in the migration schema to preserve existing databases.
 export const posts = pgTable("posts", {
   slug: text("slug").primaryKey(),
   version: integer("version").default(1).notNull(),
-  draft: jsonb("draft").$type<PostDocument>().notNull(),
-  published: jsonb("published").$type<PostDocument>(),
+  draft: jsonb("draft").notNull(),
+  published: jsonb("published"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   publishedAt: timestamp("published_at", { withTimezone: true }),
@@ -62,7 +59,7 @@ export const verification = pgTable("verification", {
 export const postRevisions = pgTable("post_revisions", {
   id: uuid("id").defaultRandom().primaryKey(),
   slug: text("slug").notNull().references(() => posts.slug),
-  document: jsonb("document").$type<PostDocument>().notNull(),
+  document: jsonb("document").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [index("revisions_slug_idx").on(t.slug, t.createdAt)]);
 
@@ -90,12 +87,14 @@ export const okrCycles = pgTable("okr_cycles", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   index("okr_cycles_owner_idx").on(t.ownerId),
+  unique("okr_cycles_id_owner_unique").on(t.id, t.ownerId),
   check("okr_cycle_dates", sql`${t.startDate} <= ${t.endDate} AND
     (${t.periodType} <> 'multi_month' OR (EXTRACT(DAY FROM ${t.startDate}) = 1 AND EXTRACT(DAY FROM (${t.endDate} + 1)) = 1))`),
 ]);
 export const okrObjectives = pgTable("okr_objectives", {
   id: uuid("id").defaultRandom().primaryKey(),
-  cycleId: uuid("cycle_id").notNull().references(() => okrCycles.id),
+  ownerId: text("owner_id").notNull().references(() => user.id),
+  cycleId: uuid("cycle_id"),
   startDate: date("start_date"),
   endDate: date("end_date"),
   title: text("title").notNull(),
@@ -105,6 +104,10 @@ export const okrObjectives = pgTable("okr_objectives", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [
   index("okr_objectives_cycle_idx").on(t.cycleId),
+  index("okr_objectives_owner_idx").on(t.ownerId),
+  foreignKey({ name: "okr_objectives_cycle_owner_fk", columns: [t.cycleId, t.ownerId],
+    foreignColumns: [okrCycles.id, okrCycles.ownerId] }),
+  check("okr_standalone_dates", sql`${t.cycleId} IS NOT NULL OR (${t.startDate} IS NOT NULL AND ${t.endDate} IS NOT NULL)`),
   check("okr_objective_months", sql`(${t.startDate} IS NULL AND ${t.endDate} IS NULL) OR
     (${t.startDate} IS NOT NULL AND ${t.endDate} IS NOT NULL AND ${t.startDate} <= ${t.endDate}
      AND EXTRACT(DAY FROM ${t.startDate}) = 1 AND EXTRACT(DAY FROM (${t.endDate} + 1)) = 1)`),
@@ -142,7 +145,7 @@ export const okrReviews = pgTable("okr_reviews", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 }, (t) => [uniqueIndex("okr_review_period_idx").on(t.cycleId, t.periodStart, t.periodEnd)]);
 
-// Public site content edits are independent from private OKR and blog drafts.
+// Historical CMS data. Public pages read their content from the repository.
 export const siteContent = pgTable("site_content", {
   key: text("key", { enum: ["projects", "friends", "reading"] }).primaryKey(),
   document: jsonb("document").notNull(),

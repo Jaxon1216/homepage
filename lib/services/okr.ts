@@ -1,9 +1,9 @@
 import "server-only";
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { getDb } from "../db";
 import { okrCycles, okrObjectives, okrKeyResults, okrCheckIns, okrReviews } from "../db/schema";
-import { checkInQuery } from "../cms/post-queries";
-import { cycleInput, editCycleInput, objectiveInput, keyResultInput, checkInInput, reviewInput, id } from "../validations/okr";
+import { addKrQuery, editKrQuery, checkInQuery } from "../cms/okr-queries.mjs";
+import { cycleInput, editCycleInput, createOkrInput, editStandaloneInput, objectiveInput, keyResultInput, checkInInput, reviewInput, id } from "../validations/okr";
 import type { z } from "zod";
 
 export class OkrError extends Error {}
@@ -11,6 +11,7 @@ const fail = (message: string): never => { throw new OkrError(message); };
 
 const scheduleErrors = new Map([
   ["okr_cycle_dates", "请检查周期的起止月份。"],
+  ["okr_standalone_dates", "独立目标需要完整的起止月份。"],
   ["okr_objective_months", "目标需同时选择有序的开始和结束月份，也可全部留空以沿用周期。"],
   ["okr_objective_cycle_bounds", "目标的起止月份必须完整落在所属周期内。"],
   ["okr_kr_objective_bounds", "KR 截止日必须位于所属目标的时间范围内，请检查已有 KR。"],
@@ -52,21 +53,88 @@ async function ownCycle(ownerId: string, cycleId: string, writable = true) {
   if (writable && cycle.status !== "active") return fail("该周期已关闭或归档。");
   return cycle;
 }
-async function ownObjective(ownerId: string, objectiveId: string, writable = true) {
-  const [row] = await getDb().select({ objective: okrObjectives, cycle: okrCycles }).from(okrObjectives)
-    .innerJoin(okrCycles,eq(okrObjectives.cycleId,okrCycles.id))
-    .where(and(eq(okrObjectives.id,objectiveId),eq(okrCycles.ownerId,ownerId))).limit(1);
-  if (!row) return fail("目标不存在。");
-  if (writable && (row.cycle.status !== "active" || row.objective.status === "archived")) return fail("目标已归档或周期已关闭。");
-  return row;
+function groupBy<T>(rows: T[], group: (row: T) => string) {
+  const groups = new Map<string, T[]>();
+  for (const row of rows) {
+    const key = group(row);
+    const existing = groups.get(key);
+    if (existing) existing.push(row);
+    else groups.set(key, [row]);
+  }
+  return groups;
 }
-async function ownKr(ownerId:string, keyResultId:string, writable=true) {
-  const [row] = await getDb().select({ kr:okrKeyResults, objective:okrObjectives, cycle:okrCycles }).from(okrKeyResults)
-    .innerJoin(okrObjectives,eq(okrKeyResults.objectiveId,okrObjectives.id)).innerJoin(okrCycles,eq(okrObjectives.cycleId,okrCycles.id))
-    .where(and(eq(okrKeyResults.id,keyResultId),eq(okrCycles.ownerId,ownerId))).limit(1);
-  if(!row)return fail("KR 不存在。");
-  if(writable&&(row.kr.archived||row.objective.status==="archived"||row.cycle.status!=="active"))return fail("KR 已归档或周期已关闭。");
-  return row;
+
+async function objectiveSummaries(ownerId: string, filter?: SQL) {
+  const db = getDb();
+  const rows = await db.select({ objective: okrObjectives, cycle: okrCycles }).from(okrObjectives)
+    .leftJoin(okrCycles, eq(okrObjectives.cycleId, okrCycles.id))
+    .where(and(eq(okrObjectives.ownerId, ownerId), filter)).orderBy(desc(okrObjectives.createdAt), asc(okrObjectives.id));
+  const keys = rows.length ? await db.select().from(okrKeyResults)
+    .where(inArray(okrKeyResults.objectiveId, rows.map(row => row.objective.id)))
+    .orderBy(asc(okrKeyResults.createdAt), asc(okrKeyResults.id)) : [];
+  const byObjective = groupBy(keys, key => key.objectiveId);
+  return rows.map(row => ({ ...row, keyResults: byObjective.get(row.objective.id) ?? [] }));
+}
+export function listObjectiveSummaries(ownerId: string) {
+  return objectiveSummaries(ownerId);
+}
+async function withCheckIns(summaries: Awaited<ReturnType<typeof objectiveSummaries>>) {
+  const keyIds = summaries.flatMap(row => row.keyResults.map(kr => kr.id));
+  const checkIns = keyIds.length ? await getDb().select().from(okrCheckIns).where(inArray(okrCheckIns.keyResultId, keyIds))
+    .orderBy(desc(okrCheckIns.recordedAt), asc(okrCheckIns.id)) : [];
+  const owner = new Map(summaries.flatMap(row => row.keyResults.map(kr => [kr.id, row.objective.id] as const)));
+  const byObjective = groupBy(checkIns, row => owner.get(row.keyResultId)!);
+  return summaries.map(row => ({ ...row, checkIns: byObjective.get(row.objective.id) ?? [] }));
+}
+export async function objectiveDetail(ownerId: string, objectiveId: string) {
+  if (!id.safeParse(objectiveId).success) return null;
+  const details = await withCheckIns(await objectiveSummaries(ownerId, eq(okrObjectives.id, objectiveId)));
+  return details[0] ?? null;
+}
+export async function listStandaloneObjectiveDetails(ownerId: string) {
+  return withCheckIns(await objectiveSummaries(ownerId, isNull(okrObjectives.cycleId)));
+}
+
+type NewKeyResult = z.infer<typeof keyResultInput>;
+function initialValues(kr: NewKeyResult) {
+  const baseline = kr.metricType === "boolean" ? 0 : kr.baselineValue;
+  return { ...kr, baselineValue: baseline, targetValue: kr.metricType === "boolean" ? 1 : kr.targetValue, currentValue: baseline };
+}
+export async function createStandalone(ownerId: string, input: z.infer<typeof createOkrInput>) {
+  const db = getDb();
+  const objectiveId = input.requestId ?? crypto.randomUUID();
+  const keyResults = input.keyResults.map(kr => initialValues({ ...kr, objectiveId }));
+  // Only a newly inserted O produces KRs. PostgreSQL runs both writes as one transaction.
+  // Multi-row inserts share a timestamp; microsecond offsets preserve the submitted order.
+  const result = await writeSchedule(db.execute(sql`
+    WITH created AS (
+      INSERT INTO okr_objectives (id, owner_id, title, category, description, start_date, end_date)
+      VALUES (${objectiveId}::uuid, ${ownerId}, ${input.title}, ${input.category}, ${input.description},
+              ${input.startDate}::date, ${input.endDate}::date)
+      ON CONFLICT (id) DO NOTHING RETURNING id
+    ), initial_results AS (
+      INSERT INTO okr_key_results (objective_id, title, metric_type, unit, baseline_value, target_value, current_value, due_date, created_at)
+      SELECT created.id, kr->>'title', kr->>'metricType', kr->>'unit', (kr->>'baselineValue')::float8,
+             (kr->>'targetValue')::float8, (kr->>'currentValue')::float8, (kr->>'dueDate')::date,
+             statement_timestamp() + (position - 1) * interval '1 microsecond'
+      FROM created CROSS JOIN jsonb_array_elements(${JSON.stringify(keyResults)}::jsonb) WITH ORDINALITY AS input(kr, position)
+    ) SELECT id FROM created`));
+  if (!result.rows.length) {
+    // A concurrent retry may have committed after the INSERT took its snapshot. Re-read
+    // in a new statement and only acknowledge a matching, privately owned standalone O.
+    const [existing] = await db.select({ id: okrObjectives.id }).from(okrObjectives).where(and(
+      eq(okrObjectives.id, objectiveId), eq(okrObjectives.ownerId, ownerId), isNull(okrObjectives.cycleId),
+    )).limit(1);
+    if (!existing) return fail("创建请求已失效，请刷新后重试。");
+  }
+  return { objectiveId, cycleId: null };
+}
+export async function editStandalone(ownerId: string, objectiveId: string, input: z.infer<typeof editStandaloneInput>) {
+  const rows = await writeSchedule(getDb().update(okrObjectives).set(input).where(and(
+    eq(okrObjectives.id, objectiveId), eq(okrObjectives.ownerId, ownerId), isNull(okrObjectives.cycleId),
+  )).returning({ id: okrObjectives.id }));
+  if (!rows.length) fail("独立目标不存在。");
+  return { objectiveId, cycleId: null };
 }
 
 export async function createCycle(ownerId: string, input: z.infer<typeof cycleInput>) {
@@ -86,38 +154,31 @@ export async function setCycleStatus(ownerId:string,cycleId:string,status:"activ
   await ownCycle(ownerId,cycleId,false);
   await getDb().update(okrCycles).set({status}).where(and(eq(okrCycles.id,cycleId),eq(okrCycles.ownerId,ownerId)));
 }
-export async function saveObjective(ownerId:string,input:z.infer<typeof objectiveInput>,objectiveId?:string){
-  await ownCycle(ownerId,input.cycleId);
-  if (objectiveId) {
-    const row = await ownObjective(ownerId, objectiveId, false);
-    if (row.cycle.id !== input.cycleId) fail("目标不属于此周期。");
-    await writeSchedule(getDb().update(okrObjectives).set(input).where(eq(okrObjectives.id, objectiveId)));
-  } else {
-    await writeSchedule(getDb().insert(okrObjectives).values(input));
-  }
-  return input.cycleId;
+export async function saveObjective(ownerId: string, input: z.infer<typeof objectiveInput>, objectiveId?: string) {
+  await ownCycle(ownerId, input.cycleId);
+  const db = getDb();
+  const rows = objectiveId
+    ? await writeSchedule(db.update(okrObjectives).set(input).where(and(eq(okrObjectives.id, objectiveId),
+      eq(okrObjectives.ownerId, ownerId), eq(okrObjectives.cycleId, input.cycleId))).returning({ id: okrObjectives.id }))
+    : await writeSchedule(db.insert(okrObjectives).values({ ...input, ownerId }).returning({ id: okrObjectives.id }));
+  if (!rows.length) return fail("目标不属于此周期。");
+  return { objectiveId: rows[0].id, cycleId: input.cycleId };
 }
-export async function addKeyResult(ownerId:string,input:z.infer<typeof keyResultInput>){
-  const {cycle}=await ownObjective(ownerId,input.objectiveId);
-  const baseline=input.metricType==="boolean"?0:input.baselineValue;
-  const target=input.metricType==="boolean"?1:input.targetValue;
-  await writeSchedule(getDb().insert(okrKeyResults).values({
-    ...input, baselineValue: baseline, targetValue: target, currentValue: baseline,
-  }));
-  return cycle.id;
+
+async function mutateKr(query: SQL, unavailable: string) {
+  const { rows } = await writeSchedule(getDb().execute<{ objective_id: string; cycle_id: string | null }>(query));
+  if (!rows.length) return fail(unavailable);
+  return { objectiveId: rows[0].objective_id, cycleId: rows[0].cycle_id };
 }
-export async function editKeyResult(ownerId:string,keyResultId:string,input:Pick<z.infer<typeof keyResultInput>,"title"|"unit"|"dueDate">,archived:boolean){
-  const {cycle,objective}=await ownKr(ownerId,keyResultId,false);
-  if(cycle.status!=="active"||objective.status==="archived")fail("周期或目标已归档。");
-  await writeSchedule(getDb().update(okrKeyResults).set({ ...input, archived }).where(eq(okrKeyResults.id, keyResultId)));
-  return cycle.id;
+export function addKeyResult(ownerId: string, input: NewKeyResult) {
+  return mutateKr(addKrQuery(ownerId, initialValues(input)), "目标不存在、已归档或所属周期已关闭。");
 }
-export async function recordCheckIn(ownerId:string,input:z.infer<typeof checkInInput>){
-  const {kr,cycle}=await ownKr(ownerId,input.keyResultId);
-  if(kr.metricType==="boolean"&&![0,1].includes(input.value))fail("完成型 KR 只能选择已完成或未完成。");
-  const result=await getDb().execute(checkInQuery(ownerId,kr.id,input.value,input.note,input.evidenceUrl||null));
-  if(!result.rows.length)fail("KR 状态已变化，请刷新后重试。");
-  return cycle.id;
+export function editKeyResult(ownerId: string, keyResultId: string, input: Pick<NewKeyResult, "title" | "unit" | "dueDate">, archived: boolean) {
+  return mutateKr(editKrQuery(ownerId, keyResultId, input, archived), "KR 不存在、目标已归档或所属周期已关闭。");
+}
+export function recordCheckIn(ownerId: string, input: z.infer<typeof checkInInput>) {
+  return mutateKr(checkInQuery(ownerId, input.keyResultId, input.value, input.note, input.evidenceUrl || null),
+    "无法记录进度，请检查 KR 状态。完成型 KR 的值仅可为 0 或 1。");
 }
 export async function saveReview(ownerId:string,input:z.infer<typeof reviewInput>){
   const cycle=await ownCycle(ownerId,input.cycleId,false);

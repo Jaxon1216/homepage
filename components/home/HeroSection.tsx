@@ -10,6 +10,12 @@ const nameChars = siteConfig.name.split("");
 
 const roles = ["Frontend Developer", "Lifelong Learner", "Open Source Enthusiast"];
 
+const stats = [
+  { label: "Projects", value: `${siteConfig.projects.length}+`, icon: FiCode },
+  { label: "Posts", value: "10+", icon: FiBookOpen },
+  { label: "GitHub", value: siteConfig.github, icon: FiGithub },
+];
+
 const socials = [
   {
     icon: FiGithub,
@@ -27,12 +33,7 @@ const socials = [
   { icon: FiFileText, href: "/resume", label: "Resume" },
 ];
 
-export function HeroSection({ projectCount }: { projectCount: number }) {
-  const stats = [
-    { label: "Projects", value: `${projectCount}+`, icon: FiCode },
-    { label: "Posts", value: "10+", icon: FiBookOpen },
-    { label: "GitHub", value: siteConfig.github, icon: FiGithub },
-  ];
+export function HeroSection() {
   return (
     <section className="min-h-[calc(100dvh-4rem)] flex flex-col items-center text-center px-4">
       {/* Main content - vertically centered */}

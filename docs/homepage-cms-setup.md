@@ -1,73 +1,58 @@
-# Homepage CMS 接入与上线手册
+# 私人 OKR 环境配置与验收
 
-当前代码可在不开通任何云服务的情况下运行原 Markdown 网站；真实 CMS 需完成以下配置后验收。请勿将任何密钥、私人 OKR 或数据库备份提交到公开仓库。
+## 本地运行和文章发布
 
-## 1. 本地和 CI
+用 Node.js 24 执行 `npm ci`、`npm run dev`，打开 [本地首页](http://localhost:3000)。仅开发博客时可使用默认的 `CMS_ENABLED=false`。首页、博客、友链及书架都读取仓库文件。
 
-使用 Node.js 24。
+在 `content/posts/` 下新增或修改 `.md` 文件，按同类文章填写 frontmatter。`status: published` 的文章会出现在博客列表，`status: draft` 或缺省状态的文章不对访客开放。插图可放在 `public/images/`，在正文用 `![描述](/images/文件名.png)` 引用。提交到分支后先看 Vercel Preview，正式分支完成部署后，文章才会在正式站更新。已有文章沿用原文件名即可保留原链接。
 
-- `npm ci`
-- `npm test`
-- `npx tsc --noEmit`
-- `npm run lint`
-- `npm run build`
-- `npm run test:smoke`
+## 配置私人 OKR
 
-`CMS_ENABLED=false` 为默认模式。此时公开页面仍读原 Markdown/配置文件，后台拒绝登录并显示未配置提示。
+从 `.env.example` 取需要的字段写入本机忽略的 `.env.local`。在 Vercel 项目设置中单独配置 Preview 和 Production。Preview 做 OAuth 测试时使用固定的分支别名，浏览器访问、应用基址和回调地址都使用同一个 HTTPS 域名。
 
-CI 工作流在无密钥模式检查代码和公开页面。GitHub 的保护规则需另外配置 required checks；Vercel Git 生产发布与生产数据库 migration 必须人工明确协调，不应直接合并未经验证的不兼容 schema 变更。
+| 运行时变量 | 填写内容 |
+| --- | --- |
+| `CMS_ENABLED` | 数据库与 OAuth 就绪后设为 `true`。沿用这个变量名以兼容已有部署，它只控制私人后台 |
+| `DATABASE_URL` | 本环境的 Neon PostgreSQL 连接串，运行时账号能读写鉴权表和 OKR 表 |
+| `BETTER_AUTH_URL` | 用户实际访问的应用基址，例如本地的 `http://localhost:3000` |
+| `BETTER_AUTH_SECRET` | 为本环境独立生成的高熵密钥，长度至少 32 字符 |
+| `GITHUB_CLIENT_ID`、`GITHUB_CLIENT_SECRET` | 对应环境的 GitHub OAuth App 凭据 |
+| `ADMIN_GITHUB_ID` | 允许使用私人 OKR 的 GitHub 用户数字 ID |
 
-## 2. Neon 独立开发环境
+在 GitHub Developer Settings 创建对应环境的 OAuth App。Homepage URL 填应用基址，Authorization callback URL 在基址后加 `/api/auth/callback/github`。例如，本机默认端口的回调是 `http://localhost:3000/api/auth/callback/github`。本地、Preview 和正式环境各自使用独立凭据及数据库。密钥只放在环境配置里。
 
-创建独立开发数据库或开发分支，复制 `.env.example` 的字段到忽略的 `.env.local`（已有文件则保留原配置，手动补充）。运行环境连接使用 DATABASE_URL；迁移和导入另设 CMS_MIGRATE_DATABASE_URL、CMS_IMPORT_DATABASE_URL，防止误操作运行中的数据库。
+### 创建或升级数据库
 
-确认三个目标指向同一开发数据库后：
+1. 为当前环境准备专用数据库。Preview 可用空库和测试身份验证完整流程。已有私人目标的环境要保留原库和数据。
+2. 在执行迁移的机器上准备 `CMS_MIGRATE_DATABASE_URL`，指向同一个目标库，使用有建表、修改表和建触发器权限的账号。日常应用连接使用权限较小的 `DATABASE_URL`。
+3. 运行 `npm run db:migrate` 查看仓库内的迁移版本。此命令不连接数据库。另行核对管理连接与应用连接的目标库，然后执行 `npm run db:migrate -- --apply`。迁移程序会校验已执行版本的时间和哈希，每个新版本与对应的迁移记录在同一事务内提交。
+4. 启用私人后台后重启本地服务。更改 Vercel Preview 环境变量后重新部署对应分支。打开 `/admin/login`，用指定 GitHub 账号登录后进入 `/admin/okr`。
 
-1. `npm run db:migrate`（预检）
-2. `npm run db:migrate -- --apply`（显式确认目标后执行）
-3. `npm run cms:import`（预检仓库文章与状态）
-4. `npm run cms:import -- --apply`（已有 slug 不覆盖）
+历史迁移会创建曾用于文章、图片和站点内容的表。保留这些迁移文件和现有数据，无需向新库导入仓库文章，也无需配置 R2 或 Blob。`0004_standalone_okr` 给旧分组目标补齐所有者，保留周期、O、KR 的关联和已有日期。
 
-迁移和导入完成后核对文章数量、草稿状态、原有 slug。不要在未迁移/导入的正式部署上设 CMS_ENABLED=true。
+如果旧后台里有想继续公开的文章或改稿，切换前将相应版本保存为 `content/posts/<原 slug>.md`。把需要随仓库发布的插图放进 `public/images/`，更新正文引用，并在 Preview 核对原文章地址。
 
-首次导入已发布文章时，数据库会同时保存一份公开正文快照。重复导入会跳过同名文章。升级已有数据库时，迁移会给仍在公开且缺少历史的文章补快照，正文取自数据库的公开版本，草稿保持原样。
+## 环境验收
 
-导入结果的 `historyReviewSlugs` 列出需要人工核对的旧文章，也可以用 `SELECT slug FROM post_history_reviews ORDER BY slug` 单独查询。旧版撤回会清空公开正文，所以一篇经过编辑、没有快照的旧草稿，也可能是已撤回的文章。编辑器会提示核对并保留草稿。对照发布记录或备份确认后，可在同一数据库事务内为有证据的历史版本补存快照并移除对应核对标记。若有证据证明从未发布，可单独移除该标记。证据不足的文章继续保留。升级后新建的普通草稿仍可正常删除。
+先在无云凭据的环境执行自动化检查。`test:smoke` 使用上一步的构建产物。
 
-## 3. GitHub OAuth
+```sh
+npm test
+npx tsc --noEmit
+npm run lint
+npm run build
+npm run test:smoke
+```
 
-在 GitHub Developer Settings 创建 OAuth App；开发、Preview、正式环境使用隔离凭据和固定回调地址。回调路径为 `/api/auth/callback/github`，例如本地 `http://localhost:3000/api/auth/callback/github`。配置：
+在配置好测试数据库和 OAuth 的 Preview 上，按下面的顺序操作。
 
-- BETTER_AUTH_URL：本环境应用的准确基址。
-- BETTER_AUTH_SECRET：至少 32 字符的高熵随机值，服务端保存。
-- GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET：对应环境 OAuth App 的凭据。
-- ADMIN_GITHUB_ID：允许登录的 GitHub 稳定数字用户 ID（不是用户名）。
-- CMS_ENABLED=true：数据库和鉴权配置就绪后才启用。
+1. 匿名打开首页、`/blog` 和一篇已发布文章，确认正文与仓库一致，草稿和未知 slug 返回 404。打开 `/admin/okr` 应转到登录页，匿名访问 `/api/admin/okr/export` 应返回 401。访问旧文章后台 `/admin/posts`、站点编辑页 `/admin/content` 以及上传接口 `/api/admin/assets` 应返回 404。
+2. 管理员登录后进入「我的 OKR」，点「新建 OKR」，选起止月份，一次填写一个数值型和一个完成型 KR。保存后返回列表，确认两个 KR 的顺序。打卡并刷新，核对当前值、打卡备注和历史。
+3. 编辑独立目标的月份，确认可跨月扩展。尝试将结束月提前到已有 KR 截止日之前，确认保存被拒绝。查看旧周期下的 O，核对原分组及有效日期。找一个测试周期填写复盘，然后导出 JSON，核对独立目标、分组和打卡记录。
+4. 在窄屏或手机上完成一次打卡，确认按钮、月份选择与结果反馈均可用。登出后再次访问刚才的详情和导出链接，确认读不到私人内容。
 
-确认 `/admin/login` 能登录指定账号，其他账号被拒绝。验证登出后的后台页面、文章/OKR 导出、写入和上传接口均无权限。Preview 如需 OAuth 联调，应选择稳定的预览域名并配置对应回调，不能用正式数据库与正式 OAuth 密钥。
+## 备份与正式部署
 
-## 4. 文章图片上传
+OKR 页的 JSON 导出便于管理员查阅和迁移自己的记录。要备份整个数据库，在有 PostgreSQL 客户端的环境设置 `CMS_BACKUP_DATABASE_URL`，运行 `bash scripts/backup-db.sh`。脚本将 `pg_dump` 自定义格式备份写入忽略的 `backups/` 目录。用 `pg_restore` 恢复到独立空测试库，核对身份、目标、KR、打卡及周期复盘。
 
-### Vercel Blob（优先）
-
-在 Vercel 项目的 Storage 中创建独立的开发 Blob store，访问模式选 **Public**。将该 store 的 `BLOB_READ_WRITE_TOKEN` 单独填入 CMS 工作树的 `.env.local`，保留原有数据库和 OAuth 配置，然后重启本地服务。此令牌仅供服务端使用。开发、预览和正式环境分别使用各自的 store 和凭据。[Vercel 公开存储文档](https://vercel.com/docs/vercel-blob/public-storage)
-
-管理员在编辑器选择或粘贴图片后，浏览器取得短时授权并直传。上传结束后，浏览器向本机 CMS 请求确认，服务端向存储核对文件并记录元数据，成功后编辑器才插入图片地址。这个流程可以在本机完成，无需公网回调或隧道。
-
-### Cloudflare R2（备用）
-
-留空 `BLOB_READ_WRITE_TOKEN` 时可使用原有 R2 图床。设置 `R2_ACCOUNT_ID`、`R2_ACCESS_KEY_ID`、`R2_SECRET_ACCESS_KEY`、`R2_BUCKET` 和 `R2_PUBLIC_URL`。密钥授予单个开发图片桶的 **Object Read & Write** 权限，公开图片域名使用 HTTPS。桶的 CORS 需允许浏览器实际使用的完整 Origin（例如 `http://127.0.0.1:3174`）、`PUT` 和 `Content-Type`。[R2 跨域配置](https://developers.cloudflare.com/r2/buckets/cors/)
-
-两种图床均支持 PNG、JPEG、WebP、GIF 和 AVIF，每张图片最大 10 MiB。验收时选择或粘贴一张测试图片，保存草稿后在新标签打开图片地址，并检查上传失败后的重试。图片在草稿阶段就能被持有链接的人访问。私人 OKR 和数据库备份应使用私有存储。
-
-## 5. Preview 与正式验收
-
-- 文章：已有内容一致、草稿不可见、发布新 slug 不用重新部署、撤回返回 404、旧 slug 与评论关联保留；测试两设备并发编辑、历史版本恢复及导入导出。
-- OKR：创建周期、O、数值/完成型 KR、Check-in、复盘、归档和导出；确认私有内容不进入公共缓存和分析系统。
-- 内容：项目、友链、书架变更发布后可被访客看到，原有页面样式、站点统计功能保持。
-- 性能：真实字体和原网站基线对照，检查移动端、冷暖缓存及关键指标。
-- 数据：完成真实数据库备份与独立测试库恢复演练。确认无误后按环境设置正式变量、在合并发布前执行兼容生产迁移并导入；失败即停止。
-
-本地备份脚本：先安装 PostgreSQL 客户端，显式设置 CMS_BACKUP_DATABASE_URL（不要将凭据写入命令历史或 Git），执行 `bash scripts/backup-db.sh`。产物默认放在忽略的 `backups/` 目录，权限受限。用 pg_restore 恢复到专门创建的空测试数据库，核对文章、OKR、站点内容及账户，勿覆盖正式库。
-
-完整上线必须通过真实账号和服务联调；本地模拟字体构建及匿名 HTTP smoke 不能代替线上验收。
+正式部署前核对生产数据库、OAuth 回调和应用基址，备份后执行该版本所需的兼容迁移。迁移和 Preview 验收通过后，按项目原有 Git 流程发布。应用版本回滚后数据库仍保留已执行的迁移。完整功能范围见[开发计划](./homepage-cms-plan.md)。

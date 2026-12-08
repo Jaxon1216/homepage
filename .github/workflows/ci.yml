@@ -10,7 +10,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     env:
-      CMS_ENABLED: "false"
+      # Public content must build with private OKR enabled and no database credentials.
+      CMS_ENABLED: "true"
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
